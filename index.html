@@ -588,7 +588,6 @@
   <div class="container">
     <header>
       <div class="brand">
-        <!-- นำไฟล์รูปโลโก้ร้านมาวางในโฟลเดอร์เดียวกับไฟล์นี้แล้วตั้งชื่อ logo.png (หรือเปลี่ยน src เป็น data:image/png;base64,...) -->
         <img id="shopLogoImg" class="logo-badge" src="logo.png" alt="Merquint Shop Logo" />
         <div>
           <h1>Merquint Shop</h1>
@@ -604,7 +603,6 @@
       </div>
     </header>
 
-    <!-- แถบค้นหาและเลือกคิวลูกค้า -->
     <div class="order-switcher-bar hidden" id="orderSwitcherBar">
       <div class="search-box-wrap">
         <div class="search-input-container">
@@ -626,12 +624,10 @@
       </div>
 
       <div class="search-meta" id="searchResultMeta"></div>
-
       <div class="order-pills" id="orderPills"></div>
       <select id="orderSelectDropdown" onchange="selectOrder(this.value)"></select>
     </div>
 
-    <!-- มุมมองลูกค้า -->
     <section id="customerView">
       <div id="customerEmptyState" class="empty-state hidden">
         <div style="font-size: 2.2rem;">🎮</div>
@@ -680,7 +676,6 @@
       </div>
     </section>
 
-    <!-- หน้าล็อกอินหลังบ้าน -->
     <section id="adminLoginView" class="hidden">
       <div class="card login-card">
         <div class="card-header">
@@ -706,7 +701,6 @@
       </div>
     </section>
 
-    <!-- ระบบหลังบ้าน -->
     <section id="adminPanelView" class="hidden">
       <div class="card" style="margin-bottom: 14px;">
         <div class="card-header">
@@ -814,13 +808,14 @@
 
   <script>
     const FIREBASE_CONFIG = {
-      apiKey: "YOUR_API_KEY",
-      authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-      databaseURL: "https://YOUR_PROJECT_ID-default-rtdb.asia-southeast1.firebasedatabase.app",
-      projectId: "YOUR_PROJECT_ID",
-      storageBucket: "YOUR_PROJECT_ID.appspot.com",
-      messagingSenderId: "YOUR_SENDER_ID",
-      appId: "YOUR_APP_ID"
+      apiKey: "AIzaSyBEzNN9EnK-airli8h_wjZbKLDI5hQph5A",
+      authDomain: "merquintshop.firebaseapp.com",
+      databaseURL: "https://merquintshop-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "merquintshop",
+      storageBucket: "merquintshop.firebasestorage.app",
+      messagingSenderId: "34865557342",
+      appId: "1:34865557342:web:3647c2135535fcfa58a9cf",
+      measurementId: "G-HNLHC43JKH"
     };
     const DB_PATH = "merquint_afk_queues_v1";
 
@@ -838,8 +833,12 @@
     let dbRef = null;
     let useFirebase = false;
 
+    function cloneData(obj) {
+      return JSON.parse(JSON.stringify(obj));
+    }
+
     function isFirebaseConfigured() {
-      return (
+      return Boolean(
         FIREBASE_CONFIG &&
         FIREBASE_CONFIG.apiKey &&
         !FIREBASE_CONFIG.apiKey.startsWith("YOUR_") &&
@@ -886,7 +885,7 @@
 
     function normalizeState(rawObj) {
       if (!rawObj || !Array.isArray(rawObj.orders)) {
-        return structuredClone(defaultState);
+        return cloneData(defaultState);
       }
       const cleanOrders = rawObj.orders.map((o, idx) => {
         const orderCustomer = o.customerName || "ลูกค้า";
@@ -907,7 +906,7 @@
       });
       const activeExists = cleanOrders.some((o) => o.id === rawObj.activeOrderId);
       return {
-        activeOrderId: activeExists ? rawObj.activeOrderId : (cleanOrders[0]?.id || null),
+        activeOrderId: activeExists ? rawObj.activeOrderId : (cleanOrders[0] ? cleanOrders[0].id : null),
         orders: cleanOrders
       };
     }
@@ -915,10 +914,10 @@
     function loadLocalState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (!raw) return structuredClone(defaultState);
+        if (!raw) return cloneData(defaultState);
         return normalizeState(JSON.parse(raw));
       } catch {
-        return structuredClone(defaultState);
+        return cloneData(defaultState);
       }
     }
 
@@ -993,19 +992,26 @@
           dbRef = firebase.database().ref(DB_PATH);
           useFirebase = true;
           setSyncStatus("เชื่อมต่อ Firebase Realtime แล้ว");
-          dbRef.on("value", (snapshot) => {
-            const val = snapshot.val();
-            if (val) {
-              state = normalizeState(val);
-              localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-              renderAll();
-            } else {
-              dbRef.set(state);
+          dbRef.on(
+            "value",
+            (snapshot) => {
+              const val = snapshot.val();
+              if (val) {
+                state = normalizeState(val);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                renderAll();
+              } else {
+                dbRef.set(state);
+              }
+            },
+            (err) => {
+              setSyncStatus("Firebase เชื่อมต่อไม่ได้: " + err.message);
             }
-          });
+          );
           return;
         } catch (err) {
           useFirebase = false;
+          setSyncStatus("ผิดพลาดในการเริ่ม Firebase: " + err.message);
         }
       }
 
@@ -1074,7 +1080,7 @@
         badge.textContent = "หยุดเวลาชั่วคราว";
         badge.className = "status-badge status-paused";
         pauseBox.classList.add("show");
-        pauseText.textContent = order.pauseReason?.trim() || "ไม่ได้ระบุสาเหตุ";
+        pauseText.textContent = (order.pauseReason && order.pauseReason.trim()) || "ไม่ได้ระบุสาเหตุ";
         if (toggleBtn) toggleBtn.textContent = "เดินเวลาต่อ";
       } else {
         badge.textContent = "กำลังเดินเวลา";
