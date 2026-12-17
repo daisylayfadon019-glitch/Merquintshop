@@ -832,6 +832,7 @@
     let searchQuery = "";
     let dbRef = null;
     let useFirebase = false;
+    let isInitializedFromCloud = false;
 
     function cloneData(obj) {
       return JSON.parse(JSON.stringify(obj));
@@ -883,12 +884,21 @@
       ]
     };
 
+    function toArray(val) {
+      if (Array.isArray(val)) return val;
+      if (val && typeof val === "object") return Object.values(val);
+      return [];
+    }
+
     function normalizeState(rawObj) {
-      if (!rawObj || !Array.isArray(rawObj.orders)) {
+      if (!rawObj || typeof rawObj !== "object") {
         return cloneData(defaultState);
       }
-      const cleanOrders = rawObj.orders.map((o, idx) => {
+
+      const rawOrders = toArray(rawObj.orders);
+      const cleanOrders = rawOrders.map((o, idx) => {
         const orderCustomer = o.customerName || "ลูกค้า";
+        const rawQueues = toArray(o.queues);
         return {
           id: o.id || "order-" + (idx + 1),
           customerName: orderCustomer,
@@ -896,14 +906,16 @@
           isPaused: Boolean(o.isPaused),
           pausedRemainingMs: Number(o.pausedRemainingMs) || 0,
           pauseReason: o.pauseReason || "",
-          queues: Array.isArray(o.queues)
-            ? o.queues.map((q) => ({
-                ...q,
-                customerName: q.customerName || orderCustomer
-              }))
-            : []
+          queues: rawQueues.map((q, qIdx) => ({
+            id: q.id || "q-" + (idx + 1) + "-" + (qIdx + 1),
+            customerName: q.customerName || orderCustomer,
+            title: q.title || "",
+            description: q.description || "",
+            status: q.status || "waiting"
+          }))
         };
       });
+
       const activeExists = cleanOrders.some((o) => o.id === rawObj.activeOrderId);
       return {
         activeOrderId: activeExists ? rawObj.activeOrderId : (cleanOrders[0] ? cleanOrders[0].id : null),
@@ -970,13 +982,33 @@
       if (el) el.textContent = text;
     }
 
+    function buildFirebasePayload() {
+      return {
+        activeOrderId: state.activeOrderId || null,
+        orders: (state.orders || []).map((o) => ({
+          id: o.id,
+          customerName: o.customerName || "ลูกค้า",
+          targetEndTime: Number(o.targetEndTime) || Date.now(),
+          isPaused: Boolean(o.isPaused),
+          pausedRemainingMs: Number(o.pausedRemainingMs) || 0,
+          pauseReason: o.pauseReason || "",
+          queues: Array.isArray(o.queues) ? o.queues : []
+        })),
+        isEmpty: (!state.orders || state.orders.length === 0)
+      };
+    }
+
     function saveState(broadcast = true) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
 
       if (useFirebase && dbRef) {
-        dbRef.set(state).then(
+        const payload = buildFirebasePayload();
+        dbRef.set(payload).then(
           () => setSyncStatus("Firebase Realtime • อัปเดต " + new Date().toLocaleTimeString("th-TH")),
-          (err) => setSyncStatus("Firebase ผิดพลาด: " + err.message)
+          (err) => {
+            console.error("Firebase write error:", err);
+            setSyncStatus("Firebase ผิดพลาด: " + err.message);
+          }
         );
       } else if (broadcast && channel) {
         channel.postMessage({ type: "STATE_UPDATED", state });
@@ -997,11 +1029,17 @@
             (snapshot) => {
               const val = snapshot.val();
               if (val) {
+                isInitializedFromCloud = true;
                 state = normalizeState(val);
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
                 renderAll();
+              } else if (!isInitializedFromCloud) {
+                isInitializedFromCloud = true;
+                dbRef.set(buildFirebasePayload());
               } else {
-                dbRef.set(state);
+                state = { activeOrderId: null, orders: [] };
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+                renderAll();
               }
             },
             (err) => {
@@ -1191,12 +1229,12 @@
 
       const custList = document.getElementById("customerQueueList");
       const adminList = document.getElementById("adminQueueList");
-      const activeQueue = order.queues.find((q) => q.status === "doing");
+      const activeQueue = (order.queues || []).find((q) => q.status === "doing");
       document.getElementById("viewCurrentTask").textContent = activeQueue
         ? activeQueue.title
         : "ไม่มีคิวที่กำลังทำ";
 
-      if (!order.queues.length) {
+      if (!order.queues || !order.queues.length) {
         custList.innerHTML = `<div class="queue-item"><div class="queue-desc">ยังไม่มีงานในคิวของลูกค้ารายนี้</div></div>`;
         adminList.innerHTML = `<div class="hint">ยังไม่มีงานในคิว เพิ่มรายการแรกด้านบนได้เลย</div>`;
         return;
@@ -1352,10 +1390,10 @@
     function deleteCurrentCustomerOrder() {
       const order = getActiveOrder();
       if (!order) return;
-      if (!confirm(`ยืนยันลบคิวของ "${order.customerName}" ใช่ไหมครับ?`)) return;
 
-      state.orders = state.orders.filter((o) => o.id !== order.id);
-      state.activeOrderId = state.orders.length > 0 ? state.orders[0].id : null;
+      const remaining = state.orders.filter((o) => o.id !== order.id);
+      state.orders = remaining;
+      state.activeOrderId = remaining.length > 0 ? remaining[0].id : null;
       cancelEditQueue();
       saveState(true);
     }
@@ -1425,6 +1463,8 @@
       const status = document.getElementById("queueStatusInput").value;
       if (!title) return;
 
+      if (!Array.isArray(order.queues)) order.queues = [];
+
       if (editingQueueId) {
         order.queues = order.queues.map((q) =>
           q.id === editingQueueId ? { ...q, customerName, title, description, status } : q
@@ -1452,7 +1492,7 @@
     function startEditQueue(id) {
       const order = getActiveOrder();
       if (!order) return;
-      const q = order.queues.find((item) => item.id === id);
+      const q = (order.queues || []).find((item) => item.id === id);
       if (!q) return;
       editingQueueId = id;
       document.getElementById("queueCustomerInput").value = q.customerName || order.customerName || "";
@@ -1475,7 +1515,7 @@
 
     function moveQueue(id, dir) {
       const order = getActiveOrder();
-      if (!order) return;
+      if (!order || !Array.isArray(order.queues)) return;
       const idx = order.queues.findIndex((q) => q.id === id);
       const target = idx + dir;
       if (idx < 0 || target < 0 || target >= order.queues.length) return;
@@ -1488,7 +1528,7 @@
 
     function deleteQueue(id) {
       const order = getActiveOrder();
-      if (!order) return;
+      if (!order || !Array.isArray(order.queues)) return;
       order.queues = order.queues.filter((q) => q.id !== id);
       if (editingQueueId === id) cancelEditQueue();
       saveState(true);
